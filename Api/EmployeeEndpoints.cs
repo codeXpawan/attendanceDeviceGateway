@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -11,6 +12,17 @@ public static class EmployeeEndpoints
 {
     public static WebApplication MapEmployeeEndpoints(this WebApplication app)
     {
+        app.MapGet(
+                "/api/devices",
+                (IOptions<MqttSettings> settings) =>
+                    TypedResults.Ok(
+                        settings.Value.Devices
+                            .Select(device => device.DeviceId)
+                            .ToArray()))
+            .WithName("GetConfiguredDevices")
+            .WithSummary("List configured attendance devices")
+            .Produces<string[]>(StatusCodes.Status200OK);
+
         app.MapPost(
                 "/api/devices/{deviceId}/employees",
                 async Task<Results<Accepted<EmployeeAddResponse>, ProblemHttpResult>> (
@@ -18,7 +30,10 @@ public static class EmployeeEndpoints
                     AddEmployeeRequest employee,
                     MqttWorker mqttWorker,
                     IClientPunchCardService punchCardService,
+                    IEmployeeImageStore imageStore,
                     IOptions<MqttSettings> settings,
+                    IOptions<EmployeeImageSettings> imageSettings,
+                    HttpContext httpContext,
                     ILoggerFactory loggerFactory,
                     CancellationToken cancellationToken) =>
                 {
@@ -82,6 +97,40 @@ public static class EmployeeEndpoints
                                 statusCode: StatusCodes.Status502BadGateway);
                         }
 
+                        try
+                        {
+                            imageStore.DeleteIfHosted(
+                                employee.EmployeePhoto,
+                                imageSettings.Value.GetPublicBaseUrl(
+                                    httpContext.Request));
+                        }
+                        catch (IOException ex)
+                        {
+                            logger.LogError(
+                                ex,
+                                "Employee registration succeeded but image cleanup failed for device {DeviceId} and employee number {EmployeeNumberId}.",
+                                deviceId,
+                                employee.EmployeeNumberId);
+
+                            return TypedResults.Problem(
+                                title: "Registration succeeded but image cleanup failed",
+                                detail: "The employee was registered, but the uploaded image could not be removed.",
+                                statusCode: StatusCodes.Status500InternalServerError);
+                        }
+                        catch (UnauthorizedAccessException ex)
+                        {
+                            logger.LogError(
+                                ex,
+                                "Employee registration succeeded but image cleanup failed for device {DeviceId} and employee number {EmployeeNumberId}.",
+                                deviceId,
+                                employee.EmployeeNumberId);
+
+                            return TypedResults.Problem(
+                                title: "Registration succeeded but image cleanup failed",
+                                detail: "The employee was registered, but the uploaded image could not be removed.",
+                                statusCode: StatusCodes.Status500InternalServerError);
+                        }
+
                         return TypedResults.Accepted(
                             uri: (string?)null,
                             value: new EmployeeAddResponse(logId));
@@ -100,7 +149,8 @@ public static class EmployeeEndpoints
             .Produces<EmployeeAddResponse>(StatusCodes.Status202Accepted)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
             .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)
-            .Produces<ProblemDetails>(StatusCodes.Status502BadGateway);
+            .Produces<ProblemDetails>(StatusCodes.Status502BadGateway)
+            .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError);
 
         return app;
     }
@@ -118,36 +168,40 @@ public sealed record AddEmployeeRequest
     [Required]
     public required string EmployeeName { get; init; }
 
-    [Required]
-    public required string EmployeeIc { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmployeeIc { get; init; }
 
-    [Required]
-    public required string EmployeePassword { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmployeePassword { get; init; }
 
-    public required int EmployeeType { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EmployeeType { get; init; }
 
-    [Required]
-    public required string EmployeeGroupId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmployeeGroupId { get; init; }
 
-    [Required]
-    public required string EmployeeGroupName { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmployeeGroupName { get; init; }
 
-    [Required]
-    public required string EmployeePhone { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmployeePhone { get; init; }
 
-    public required double EmployeeShold { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? EmployeeShold { get; init; }
 
-    [Required]
-    public required string EmployeeIdentity { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmployeeIdentity { get; init; }
 
-    [Required]
-    public required string EmployeeAddress { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmployeeAddress { get; init; }
 
     public required DevicePassRequest DevicePassBean { get; init; }
 
-    public required int EmployeePeriod { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EmployeePeriod { get; init; }
 
-    public required int EmployeeShift { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EmployeeShift { get; init; }
 
     [Required]
     public required string FaceType { get; init; }
@@ -162,11 +216,11 @@ public sealed record AddEmployeeRequest
 /// <summary>Device access-pass settings included with an employee command.</summary>
 public sealed record DevicePassRequest
 {
-    [Required]
-    public required string DevicePassStart { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DevicePassStart { get; init; }
 
-    [Required]
-    public required string DevicePassEnd { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DevicePassEnd { get; init; }
 
     public required int DevicePassNumber { get; init; }
 

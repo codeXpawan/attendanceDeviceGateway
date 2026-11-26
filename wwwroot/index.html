@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Register employee</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      background: #f3f6fa;
+      color: #172033;
+    }
+
+    body {
+      margin: 0;
+      padding: 2rem 1rem;
+    }
+
+    main {
+      max-width: 42rem;
+      margin: 0 auto;
+      padding: 2rem;
+      border: 1px solid #dce3ed;
+      border-radius: 1rem;
+      background: #fff;
+      box-shadow: 0 1rem 2.5rem #18243a12;
+    }
+
+    h1 {
+      margin-top: 0;
+      font-size: 1.65rem;
+    }
+
+    p {
+      color: #566176;
+      line-height: 1.5;
+    }
+
+    form {
+      display: grid;
+      gap: 1rem;
+    }
+
+    label {
+      display: grid;
+      gap: 0.4rem;
+      font-weight: 600;
+    }
+
+    input,
+    select,
+    button {
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 2.75rem;
+      padding: 0.65rem 0.75rem;
+      border: 1px solid #b9c4d4;
+      border-radius: 0.5rem;
+      font: inherit;
+    }
+
+    input[type="file"] {
+      padding: 0.45rem;
+    }
+
+    .pass-settings {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    img {
+      display: block;
+      max-width: 12rem;
+      max-height: 12rem;
+      margin-top: 0.75rem;
+      border-radius: 0.5rem;
+      object-fit: cover;
+    }
+
+    #imageUrl {
+      overflow-wrap: anywhere;
+      font-size: 0.875rem;
+    }
+
+    button {
+      border: 0;
+      background: #175cd3;
+      color: white;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      cursor: wait;
+      opacity: 0.65;
+    }
+
+    #status {
+      min-height: 1.5rem;
+      margin-bottom: 0;
+    }
+
+    #status[data-kind="error"] {
+      color: #b42318;
+    }
+
+    #status[data-kind="success"] {
+      color: #067647;
+    }
+
+    @media (max-width: 36rem) {
+      main {
+        padding: 1.25rem;
+      }
+
+      .pass-settings {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Register an employee</h1>
+    <p>Enter the required employee details and choose a JPEG or PNG photo. The uploaded photo is removed after registration succeeds.</p>
+
+    <form id="employeeForm">
+      <label>
+        Device
+        <select name="deviceId" id="deviceId" required>
+          <option value="">Loading devices...</option>
+        </select>
+      </label>
+
+      <label>
+        Employee ID
+        <input name="employeeId" required autocomplete="off">
+      </label>
+
+      <label>
+        Employee number ID
+        <input name="employeeNumberId" required autocomplete="off">
+      </label>
+
+      <label>
+        Employee name
+        <input name="employeeName" required autocomplete="name">
+      </label>
+
+      <div class="pass-settings">
+        <label>
+          Device pass number
+          <input name="devicePassNumber" type="number" step="1" value="0" required>
+        </label>
+
+        <label>
+          Device pass time over
+          <input name="devicePassTimeOver" type="number" step="1" value="0" required>
+        </label>
+      </div>
+
+      <label>
+        Employee photo
+        <input
+          id="employeePhotoFile"
+          name="employeePhotoFile"
+          type="file"
+          accept="image/jpeg,image/png"
+          required>
+      </label>
+
+      <div id="photoPreview" hidden>
+        <img id="previewImage" alt="Selected employee photo preview">
+        <a id="imageUrl" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+
+      <button id="submitButton" type="submit">Register employee</button>
+    </form>
+
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+
+  <script>
+    const form = document.querySelector("#employeeForm");
+    const deviceSelect = document.querySelector("#deviceId");
+    const fileInput = document.querySelector("#employeePhotoFile");
+    const preview = document.querySelector("#photoPreview");
+    const previewImage = document.querySelector("#previewImage");
+    const imageUrlLink = document.querySelector("#imageUrl");
+    const submitButton = document.querySelector("#submitButton");
+    const status = document.querySelector("#status");
+    let uploadedImageUrl = "";
+    let previewUrl = "";
+
+    function showStatus(message, kind = "") {
+      status.textContent = message;
+      status.dataset.kind = kind;
+    }
+
+    async function readResponse(response) {
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(body.detail || body.title || `Request failed (${response.status}).`);
+      }
+      return body;
+    }
+
+    async function loadDevices() {
+      try {
+        const response = await fetch("/api/devices");
+        const deviceIds = (await readResponse(response))
+          .filter(deviceId => typeof deviceId === "string" && deviceId.trim());
+        deviceSelect.replaceChildren(new Option("Select a device", ""));
+
+        for (const deviceId of deviceIds) {
+          deviceSelect.add(new Option(deviceId, deviceId));
+        }
+
+        if (deviceIds.length === 0) {
+          showStatus("No devices are configured.", "error");
+        }
+      } catch (error) {
+        deviceSelect.replaceChildren(new Option("Unable to load devices", ""));
+        showStatus(error.message, "error");
+      }
+    }
+
+    fileInput.addEventListener("change", () => {
+      uploadedImageUrl = "";
+      imageUrlLink.removeAttribute("href");
+      imageUrlLink.textContent = "";
+
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+        previewUrl = "";
+      }
+
+      const file = fileInput.files[0];
+      preview.hidden = !file;
+
+      if (file) {
+        previewUrl = URL.createObjectURL(file);
+        previewImage.src = previewUrl;
+      }
+
+      showStatus("");
+    });
+
+    async function uploadImage(file) {
+      if (file.size > 5 * 1024 * 1024) {
+        throw new Error("Choose an image smaller than 5 MB.");
+      }
+
+      const response = await fetch("/api/employee-images", {
+        method: "POST",
+        headers: { "Content-Type": file.type },
+        body: file
+      });
+      const result = await readResponse(response);
+      uploadedImageUrl = result.url;
+      imageUrlLink.href = uploadedImageUrl;
+      imageUrlLink.textContent = uploadedImageUrl;
+      return uploadedImageUrl;
+    }
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      submitButton.disabled = true;
+
+      try {
+        const values = new FormData(form);
+        const file = fileInput.files[0];
+        if (!file) {
+          throw new Error("Choose an employee photo.");
+        }
+
+        showStatus("Uploading photo...");
+        const employeePhoto = uploadedImageUrl || await uploadImage(file);
+
+        showStatus("Registering employee...");
+        const response = await fetch(
+          `/api/devices/${encodeURIComponent(values.get("deviceId"))}/employees`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              employeeId: values.get("employeeId"),
+              employeeNumberId: values.get("employeeNumberId"),
+              employeeName: values.get("employeeName"),
+              devicePassBean: {
+                devicePassNumber: Number(values.get("devicePassNumber")),
+                devicePassTimeOver: Number(values.get("devicePassTimeOver"))
+              },
+              faceType: "photo",
+              employeePhotoWay: "path",
+              employeePhoto
+            })
+          });
+        const result = await readResponse(response);
+
+        form.reset();
+        uploadedImageUrl = "";
+        preview.hidden = true;
+        imageUrlLink.removeAttribute("href");
+        imageUrlLink.textContent = "";
+        if (previewUrl) {
+          URL.revokeObjectURL(previewUrl);
+          previewUrl = "";
+        }
+        showStatus(`Registration accepted. Command ID: ${result.logId}`, "success");
+      } catch (error) {
+        showStatus(error.message, "error");
+      } finally {
+        submitButton.disabled = false;
+      }
+    });
+
+    loadDevices();
+  </script>
+</body>
+</html>

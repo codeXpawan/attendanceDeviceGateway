@@ -4,6 +4,7 @@
     "_": {
       "commandName": "Project",
       "dotnetRunMessages": true,
+      "applicationUrl": "http://0.0.0.0:5000",
       "environmentVariables": {
         "DOTNET_ENVIRONMENT": "Development"
       }
