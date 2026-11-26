@@ -1,0 +1,31 @@
+@baseUrl = http://localhost:5000
+
+### Add an employee to the configured device
+POST {{baseUrl}}/api/devices/KT20251017002/employees
+Content-Type: application/json
+
+{
+  "employeeId": "sample-employee-001",
+  "employeeNumberId": "66",
+  "employeeName": "Example Employee",
+  "employeeIc": "sample-ic",
+  "employeePassword": "change-me",
+  "employeeType": 0,
+  "employeeGroupId": "123",
+  "employeeGroupName": "Test",
+  "employeePhone": "5550100",
+  "employeeShold": 0.0,
+  "employeeIdentity": "sample-identity",
+  "employeeAddress": "123",
+  "devicePassBean": {
+    "devicePassStart": "2026-03-10 08:00:00",
+    "devicePassEnd": "2099-03-28 08:00:00",
+    "devicePassNumber": 0,
+    "devicePassTimeOver": 0
+  },
+  "employeePeriod": 6,
+  "employeeShift": 1,
+  "faceType": "photo",
+  "employeePhotoWay": "path",
+  "employeePhoto": "http://192.168.137.240:8000/image.jpeg"
+}
