@@ -495,7 +495,7 @@
           employeePhoto = await uploadImage(croppedImage);
         }
 
-        showStatus("Registering employee...");
+        showStatus("Waiting for device confirmation...");
         const response = await fetch(
           `/api/devices/${encodeURIComponent(values.get("deviceId"))}/employees`,
           {
@@ -526,7 +526,7 @@
         cropCanvas.height = 0;
         imageUrlLink.removeAttribute("href");
         imageUrlLink.textContent = "";
-        showStatus(`Registration accepted. Command ID: ${result.logId}`, "success");
+        showStatus(`Employee registered successfully. Command ID: ${result.logId}`, "success");
       } catch (error) {
         showStatus(error.message, "error");
       } finally {

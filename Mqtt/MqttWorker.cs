@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +15,9 @@ public class MqttWorker : BackgroundService
     private readonly ILogger<MqttWorker> _logger;
     private readonly MqttSettings _settings;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ConcurrentDictionary<
+        string,
+        PendingEmployeeAcknowledgement> _pendingEmployeeAcknowledgements = new();
 
     private IMqttClient? _client;
 
@@ -148,6 +152,10 @@ public class MqttWorker : BackgroundService
                     topic,
                     root);
             }
+            else if (type == "employee_add")
+            {
+                HandleEmployeeAddAcknowledgement(root);
+            }
         }
         catch (Exception ex)
         {
@@ -280,6 +288,84 @@ public class MqttWorker : BackgroundService
             _ => null
         };
 
+    private void HandleEmployeeAddAcknowledgement(JsonElement root)
+    {
+        string? deviceId = root.TryGetProperty("device_id", out var deviceIdElement)
+            ? ReadStringValue(deviceIdElement)
+            : null;
+        string? logId = root.TryGetProperty("log_id", out var logIdElement)
+            ? ReadStringValue(logIdElement)
+            : null;
+        int? code = root.TryGetProperty("code", out var codeElement) &&
+                    codeElement.TryGetInt32(out int parsedCode)
+            ? parsedCode
+            : null;
+        string? message = root.TryGetProperty("msg", out var messageElement)
+            ? ReadStringValue(messageElement)
+            : null;
+
+        if (string.IsNullOrWhiteSpace(deviceId) ||
+            string.IsNullOrWhiteSpace(logId))
+        {
+            _logger.LogWarning(
+                "Received an employee_add acknowledgement without device_id or log_id.");
+            return;
+        }
+
+        if (!_pendingEmployeeAcknowledgements.TryGetValue(
+                logId,
+                out var pending))
+        {
+            _logger.LogDebug(
+                "Received an unmatched employee_add acknowledgement with log_id {LogId}.",
+                logId);
+            return;
+        }
+
+        if (!string.Equals(
+                pending.DeviceId,
+                deviceId,
+                StringComparison.Ordinal))
+        {
+            _logger.LogWarning(
+                "Ignoring employee_add acknowledgement for log_id {LogId} from unexpected device {DeviceId}.",
+                logId,
+                deviceId);
+            return;
+        }
+
+        string[] successIds = ReadIds(root, "success_id");
+        string[] failedIds = ReadIds(root, "failed_id");
+
+        pending.Completion.TrySetResult(
+            new EmployeeAddAcknowledgement(
+                code,
+                message,
+                successIds,
+                failedIds));
+    }
+
+    private static string[] ReadIds(JsonElement root, string propertyName)
+    {
+        if (!root.TryGetProperty("data", out var data) ||
+            data.ValueKind != JsonValueKind.Object ||
+            !data.TryGetProperty(propertyName, out var ids) ||
+            ids.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var values = new List<string>();
+        foreach (var id in ids.EnumerateArray())
+        {
+            string? value = ReadStringValue(id);
+            if (value is not null)
+                values.Add(value);
+        }
+
+        return values.ToArray();
+    }
+
     public async Task<string> PublishCommandAsync(
         string deviceId,
         string type,
@@ -301,31 +387,82 @@ public class MqttWorker : BackgroundService
             $"{device.OrderTopic}{device.Token}/{device.DeviceId}";
 
         string logId = Guid.NewGuid().ToString("N")[..16];
+        PendingEmployeeAcknowledgement? pending = null;
 
-        var command = new
+        if (type == "employee_add")
         {
-            type,
-            log_id = logId,
-            data
-        };
+            pending = new PendingEmployeeAcknowledgement(
+                device.DeviceId,
+                new TaskCompletionSource<EmployeeAddAcknowledgement>(
+                    TaskCreationOptions.RunContinuationsAsynchronously));
 
-        string payload = JsonSerializer.Serialize(command);
+            if (!_pendingEmployeeAcknowledgements.TryAdd(logId, pending))
+            {
+                throw new InvalidOperationException(
+                    "Could not track the employee_add acknowledgement.");
+            }
+        }
 
-        var message = new MqttApplicationMessageBuilder()
-            .WithTopic(topic)
-            .WithPayload(payload)
-            .WithQualityOfServiceLevel(
-                MqttQualityOfServiceLevel.AtLeastOnce)
-            .Build();
+        try
+        {
+            var command = new
+            {
+                type,
+                log_id = logId,
+                data
+            };
 
-        await _client.PublishAsync(message, cancellationToken);
+            string payload = JsonSerializer.Serialize(command);
 
-        _logger.LogInformation(
-            "Command {CommandType} published to {Topic}",
-            type,
-            topic);
+            var message = new MqttApplicationMessageBuilder()
+                .WithTopic(topic)
+                .WithPayload(payload)
+                .WithQualityOfServiceLevel(
+                    MqttQualityOfServiceLevel.AtLeastOnce)
+                .Build();
 
-        return logId;
+            await _client.PublishAsync(message, cancellationToken);
+
+            _logger.LogInformation(
+                "Command {CommandType} published to {Topic}",
+                type,
+                topic);
+
+            return logId;
+        }
+        catch
+        {
+            if (pending is not null)
+                _pendingEmployeeAcknowledgements.TryRemove(logId, out var removed);
+
+            throw;
+        }
+    }
+
+    public async Task<EmployeeAddAcknowledgement>
+        WaitForEmployeeAddAcknowledgementAsync(
+            string logId,
+            TimeSpan timeout,
+            CancellationToken cancellationToken)
+    {
+        if (!_pendingEmployeeAcknowledgements.TryGetValue(
+                logId,
+                out var pending))
+        {
+            throw new InvalidOperationException(
+                $"No acknowledgement is pending for command {logId}.");
+        }
+
+        try
+        {
+            return await pending.Completion.Task.WaitAsync(
+                timeout,
+                cancellationToken);
+        }
+        finally
+        {
+            _pendingEmployeeAcknowledgements.TryRemove(logId, out var removed);
+        }
     }
 
     public override async Task StopAsync(
@@ -339,4 +476,14 @@ public class MqttWorker : BackgroundService
 
         await base.StopAsync(cancellationToken);
     }
+
+    private sealed record PendingEmployeeAcknowledgement(
+        string DeviceId,
+        TaskCompletionSource<EmployeeAddAcknowledgement> Completion);
 }
+
+public sealed record EmployeeAddAcknowledgement(
+    int? Code,
+    string? Message,
+    string[] SuccessIds,
+    string[] FailedIds);

@@ -25,7 +25,7 @@ public static class EmployeeEndpoints
 
         app.MapPost(
                 "/api/devices/{deviceId}/employees",
-                async Task<Results<Accepted<EmployeeAddResponse>, ProblemHttpResult>> (
+                async Task<Results<Ok<EmployeeAddResponse>, ProblemHttpResult>> (
                     string deviceId,
                     AddEmployeeRequest employee,
                     MqttWorker mqttWorker,
@@ -50,90 +50,14 @@ public static class EmployeeEndpoints
                             statusCode: StatusCodes.Status404NotFound);
                     }
 
+                    string logId;
                     try
                     {
-                        string logId = await mqttWorker.PublishCommandAsync(
+                        logId = await mqttWorker.PublishCommandAsync(
                             deviceId,
                             "employee_add",
                             new[] { employee },
                             cancellationToken);
-
-                        try
-                        {
-                            await punchCardService.AddPunchCardAsync(
-                                new AddPunchCardRequest(
-                                    device.DeviceIdentifier,
-                                    $"{device.DeviceId}_{employee.EmployeeNumberId}",
-                                    DateTimeOffset.UtcNow,
-                                    27.66,
-                                    85.36),
-                                cancellationToken);
-                        }
-                        catch (HttpRequestException ex)
-                        {
-                            logger.LogWarning(
-                                ex,
-                                "Punch-card registration failed for device {DeviceId} after MQTT employee command {LogId} was published.",
-                                deviceId,
-                                logId);
-
-                            return TypedResults.Problem(
-                                title: "Punch-card registration failed",
-                                detail: "The employee command was published, but the client punch-card request failed.",
-                                statusCode: StatusCodes.Status502BadGateway);
-                        }
-                        catch (OperationCanceledException ex)
-                            when (!cancellationToken.IsCancellationRequested)
-                        {
-                            logger.LogWarning(
-                                ex,
-                                "Punch-card registration timed out for device {DeviceId} after MQTT employee command {LogId} was published.",
-                                deviceId,
-                                logId);
-
-                            return TypedResults.Problem(
-                                title: "Punch-card registration timed out",
-                                detail: "The employee command was published, but the client punch-card request timed out.",
-                                statusCode: StatusCodes.Status502BadGateway);
-                        }
-
-                        try
-                        {
-                            imageStore.DeleteIfHosted(
-                                employee.EmployeePhoto,
-                                imageSettings.Value.GetPublicBaseUrl(
-                                    httpContext.Request));
-                        }
-                        catch (IOException ex)
-                        {
-                            logger.LogError(
-                                ex,
-                                "Employee registration succeeded but image cleanup failed for device {DeviceId} and employee number {EmployeeNumberId}.",
-                                deviceId,
-                                employee.EmployeeNumberId);
-
-                            return TypedResults.Problem(
-                                title: "Registration succeeded but image cleanup failed",
-                                detail: "The employee was registered, but the uploaded image could not be removed.",
-                                statusCode: StatusCodes.Status500InternalServerError);
-                        }
-                        catch (UnauthorizedAccessException ex)
-                        {
-                            logger.LogError(
-                                ex,
-                                "Employee registration succeeded but image cleanup failed for device {DeviceId} and employee number {EmployeeNumberId}.",
-                                deviceId,
-                                employee.EmployeeNumberId);
-
-                            return TypedResults.Problem(
-                                title: "Registration succeeded but image cleanup failed",
-                                detail: "The employee was registered, but the uploaded image could not be removed.",
-                                statusCode: StatusCodes.Status500InternalServerError);
-                        }
-
-                        return TypedResults.Accepted(
-                            uri: (string?)null,
-                            value: new EmployeeAddResponse(logId));
                     }
                     catch (InvalidOperationException)
                     {
@@ -141,15 +65,137 @@ public static class EmployeeEndpoints
                             title: "MQTT client is not connected",
                             statusCode: StatusCodes.Status503ServiceUnavailable);
                     }
+
+                    EmployeeAddAcknowledgement acknowledgement;
+                    try
+                    {
+                        acknowledgement =
+                            await mqttWorker.WaitForEmployeeAddAcknowledgementAsync(
+                                logId,
+                                TimeSpan.FromSeconds(
+                                    settings.Value.EmployeeCommandAckTimeoutSeconds),
+                                cancellationToken);
+                    }
+                    catch (TimeoutException)
+                    {
+                        logger.LogWarning(
+                            "No matching employee_add acknowledgement was received for device {DeviceId} and command {LogId} within {TimeoutSeconds} seconds.",
+                            deviceId,
+                            logId,
+                            settings.Value.EmployeeCommandAckTimeoutSeconds);
+
+                        return TypedResults.Problem(
+                            title: "Device acknowledgement timed out",
+                            detail: "The employee command was sent, but the device did not confirm registration in time.",
+                            statusCode: StatusCodes.Status504GatewayTimeout);
+                    }
+
+                    bool employeeRegistered =
+                        acknowledgement.Code == 200 &&
+                        acknowledgement.FailedIds.Length == 0 &&
+                        acknowledgement.SuccessIds.Contains(
+                            employee.EmployeeId,
+                            StringComparer.Ordinal);
+
+                    if (!employeeRegistered)
+                    {
+                        logger.LogWarning(
+                            "Device {DeviceId} did not confirm employee {EmployeeId} for command {LogId}. Device code: {Code}.",
+                            deviceId,
+                            employee.EmployeeId,
+                            logId,
+                            acknowledgement.Code);
+
+                        return TypedResults.Problem(
+                            title: "Device did not confirm employee registration",
+                            detail: "The acknowledgement did not report this employee as successfully registered.",
+                            statusCode: StatusCodes.Status502BadGateway);
+                    }
+
+                    try
+                    {
+                        await punchCardService.AddPunchCardAsync(
+                            new AddPunchCardRequest(
+                                device.DeviceIdentifier,
+                                $"{device.DeviceId}_{employee.EmployeeNumberId}",
+                                DateTimeOffset.UtcNow,
+                                27.66,
+                                85.36),
+                            cancellationToken);
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "Punch-card registration failed for device {DeviceId} after employee command {LogId} was acknowledged.",
+                            deviceId,
+                            logId);
+
+                        return TypedResults.Problem(
+                            title: "Punch-card registration failed",
+                            detail: "The device confirmed the employee, but the client punch-card request failed.",
+                            statusCode: StatusCodes.Status502BadGateway);
+                    }
+                    catch (OperationCanceledException ex)
+                        when (!cancellationToken.IsCancellationRequested)
+                    {
+                        logger.LogWarning(
+                            ex,
+                            "Punch-card registration timed out for device {DeviceId} after employee command {LogId} was acknowledged.",
+                            deviceId,
+                            logId);
+
+                        return TypedResults.Problem(
+                            title: "Punch-card registration timed out",
+                            detail: "The device confirmed the employee, but the client punch-card request timed out.",
+                            statusCode: StatusCodes.Status502BadGateway);
+                    }
+
+                    try
+                    {
+                        imageStore.DeleteIfHosted(
+                            employee.EmployeePhoto,
+                            imageSettings.Value.GetPublicBaseUrl(
+                                httpContext.Request));
+                    }
+                    catch (IOException ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Employee registration succeeded but image cleanup failed for device {DeviceId} and employee number {EmployeeNumberId}.",
+                            deviceId,
+                            employee.EmployeeNumberId);
+
+                        return TypedResults.Problem(
+                            title: "Registration succeeded but image cleanup failed",
+                            detail: "The employee was registered, but the uploaded image could not be removed.",
+                            statusCode: StatusCodes.Status500InternalServerError);
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        logger.LogError(
+                            ex,
+                            "Employee registration succeeded but image cleanup failed for device {DeviceId} and employee number {EmployeeNumberId}.",
+                            deviceId,
+                            employee.EmployeeNumberId);
+
+                        return TypedResults.Problem(
+                            title: "Registration succeeded but image cleanup failed",
+                            detail: "The employee was registered, but the uploaded image could not be removed.",
+                            statusCode: StatusCodes.Status500InternalServerError);
+                    }
+
+                    return TypedResults.Ok(new EmployeeAddResponse(logId));
                 })
             .WithName("AddEmployee")
-            .WithSummary("Send an employee_add command to a device")
+            .WithSummary("Register an employee and wait for device confirmation")
             .WithDescription(
-                "Publishes an employee_add command and registers the corresponding punch card with the client service.")
-            .Produces<EmployeeAddResponse>(StatusCodes.Status202Accepted)
+                "Publishes an employee_add command, waits for a matching device acknowledgement, and registers the corresponding punch card.")
+            .Produces<EmployeeAddResponse>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
             .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)
             .Produces<ProblemDetails>(StatusCodes.Status502BadGateway)
+            .Produces<ProblemDetails>(StatusCodes.Status504GatewayTimeout)
             .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError);
 
         return app;

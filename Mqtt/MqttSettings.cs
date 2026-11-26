@@ -9,6 +9,7 @@ public class MqttSettings
     public string ClientId { get; set; } = "";
     public bool UseTls { get; set; }
     public int ReconnectDelaySeconds { get; set; } = 5;
+    public int EmployeeCommandAckTimeoutSeconds { get; set; } = 10;
 
     public List<DeviceSettings> Devices { get; set; } = [];
 }
