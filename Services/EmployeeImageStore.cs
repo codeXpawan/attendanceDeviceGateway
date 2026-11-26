@@ -6,7 +6,7 @@ namespace AttendanceDeviceGateway.Services;
 public sealed class EmployeeImageSettings
 {
     public string? ReachableEndpoint { get; set; }
-    public long MaxUploadBytes { get; set; } = 5 * 1024 * 1024;
+    public long MaxUploadBytes { get; set; } = 149_999;
 
     public string GetPublicBaseUrl(HttpRequest request)
     {

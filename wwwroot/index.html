@@ -70,13 +70,22 @@
       gap: 1rem;
     }
 
-    img {
+    #cropCanvas {
       display: block;
-      max-width: 12rem;
-      max-height: 12rem;
+      width: 100%;
+      max-height: 26rem;
       margin-top: 0.75rem;
+      border: 1px solid #b9c4d4;
       border-radius: 0.5rem;
-      object-fit: cover;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .secondary-button {
+      margin-top: 0.5rem;
+      border: 1px solid #b9c4d4;
+      background: #fff;
+      color: #172033;
     }
 
     #imageUrl {
@@ -124,7 +133,7 @@
 <body>
   <main>
     <h1>Register an employee</h1>
-    <p>Enter the required employee details and choose a JPEG or PNG photo. The uploaded photo is removed after registration succeeds.</p>
+    <p>Enter the required employee details and choose a JPEG or PNG photo. Drag on the image to crop it. The uploaded photo is removed after registration succeeds.</p>
 
     <form id="employeeForm">
       <label>
@@ -171,8 +180,10 @@
           required>
       </label>
 
-      <div id="photoPreview" hidden>
-        <img id="previewImage" alt="Selected employee photo preview">
+      <div id="photoEditor" hidden>
+        <p>Output is resized to at most 640 px on its longest side and compressed to under 150 KB.</p>
+        <canvas id="cropCanvas" aria-label="Drag to select the employee photo crop"></canvas>
+        <button id="resetCropButton" class="secondary-button" type="button">Use full image</button>
         <a id="imageUrl" target="_blank" rel="noopener noreferrer"></a>
       </div>
 
@@ -186,13 +197,19 @@
     const form = document.querySelector("#employeeForm");
     const deviceSelect = document.querySelector("#deviceId");
     const fileInput = document.querySelector("#employeePhotoFile");
-    const preview = document.querySelector("#photoPreview");
-    const previewImage = document.querySelector("#previewImage");
+    const photoEditor = document.querySelector("#photoEditor");
+    const cropCanvas = document.querySelector("#cropCanvas");
+    const cropContext = cropCanvas.getContext("2d");
+    const resetCropButton = document.querySelector("#resetCropButton");
     const imageUrlLink = document.querySelector("#imageUrl");
     const submitButton = document.querySelector("#submitButton");
     const status = document.querySelector("#status");
+    const maxImageBytes = 150_000;
+    const maxImageDimension = 640;
     let uploadedImageUrl = "";
-    let previewUrl = "";
+    let sourceImage = null;
+    let cropSelection = null;
+    let dragStart = null;
 
     function showStatus(message, kind = "") {
       status.textContent = message;
@@ -227,36 +244,230 @@
       }
     }
 
-    fileInput.addEventListener("change", () => {
+    function clearUploadedImageUrl() {
       uploadedImageUrl = "";
       imageUrlLink.removeAttribute("href");
       imageUrlLink.textContent = "";
+    }
 
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl);
-        previewUrl = "";
+    function drawCrop() {
+      if (!sourceImage) {
+        return;
       }
+
+      cropContext.drawImage(sourceImage, 0, 0, cropCanvas.width, cropCanvas.height);
+
+      if (!cropSelection) {
+        return;
+      }
+
+      cropContext.fillStyle = "rgba(0, 0, 0, 0.5)";
+      cropContext.beginPath();
+      cropContext.rect(0, 0, cropCanvas.width, cropCanvas.height);
+      cropContext.rect(
+        cropSelection.x,
+        cropSelection.y,
+        cropSelection.width,
+        cropSelection.height);
+      cropContext.fill("evenodd");
+      cropContext.strokeStyle = "#fff";
+      cropContext.lineWidth = Math.max(2, cropCanvas.width / 400);
+      cropContext.strokeRect(
+        cropSelection.x,
+        cropSelection.y,
+        cropSelection.width,
+        cropSelection.height);
+    }
+
+    function canvasPoint(event) {
+      const bounds = cropCanvas.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(
+          cropCanvas.width,
+          (event.clientX - bounds.left) * cropCanvas.width / bounds.width)),
+        y: Math.max(0, Math.min(
+          cropCanvas.height,
+          (event.clientY - bounds.top) * cropCanvas.height / bounds.height))
+      };
+    }
+
+    function updateCropSelection(start, end) {
+      cropSelection = {
+        x: Math.min(start.x, end.x),
+        y: Math.min(start.y, end.y),
+        width: Math.abs(end.x - start.x),
+        height: Math.abs(end.y - start.y)
+      };
+      drawCrop();
+    }
+
+    fileInput.addEventListener("change", async () => {
+      clearUploadedImageUrl();
+      showStatus("");
+
+      sourceImage?.close();
+      sourceImage = null;
+      cropSelection = null;
+      photoEditor.hidden = true;
 
       const file = fileInput.files[0];
-      preview.hidden = !file;
-
-      if (file) {
-        previewUrl = URL.createObjectURL(file);
-        previewImage.src = previewUrl;
+      if (!file) {
+        return;
       }
 
-      showStatus("");
+      if (file.type !== "image/jpeg" && file.type !== "image/png") {
+        showStatus("Choose a JPEG or PNG image.", "error");
+        fileInput.value = "";
+        return;
+      }
+
+      try {
+        sourceImage = await createImageBitmap(file);
+        const scale = Math.min(
+          1,
+          1024 / Math.max(sourceImage.width, sourceImage.height));
+        cropCanvas.width = Math.max(1, Math.round(sourceImage.width * scale));
+        cropCanvas.height = Math.max(1, Math.round(sourceImage.height * scale));
+        cropSelection = {
+          x: 0,
+          y: 0,
+          width: cropCanvas.width,
+          height: cropCanvas.height
+        };
+        photoEditor.hidden = false;
+        drawCrop();
+        showStatus("Drag on the image to select a crop, or use the full image.");
+      } catch {
+        showStatus("The selected file could not be opened as an image.", "error");
+        fileInput.value = "";
+      }
     });
 
-    async function uploadImage(file) {
-      if (file.size > 5 * 1024 * 1024) {
-        throw new Error("Choose an image smaller than 5 MB.");
+    cropCanvas.addEventListener("pointerdown", event => {
+      if (!sourceImage) {
+        return;
+      }
+
+      dragStart = canvasPoint(event);
+      cropCanvas.setPointerCapture(event.pointerId);
+      updateCropSelection(dragStart, dragStart);
+    });
+
+    cropCanvas.addEventListener("pointermove", event => {
+      if (dragStart) {
+        updateCropSelection(dragStart, canvasPoint(event));
+      }
+    });
+
+    cropCanvas.addEventListener("pointerup", event => {
+      if (!dragStart) {
+        return;
+      }
+
+      updateCropSelection(dragStart, canvasPoint(event));
+      dragStart = null;
+
+      if (cropSelection.width < 8 || cropSelection.height < 8) {
+        cropSelection = {
+          x: 0,
+          y: 0,
+          width: cropCanvas.width,
+          height: cropCanvas.height
+        };
+        drawCrop();
+        showStatus("Crop selection was too small; using the full image.", "error");
+      }
+
+      clearUploadedImageUrl();
+    });
+
+    resetCropButton.addEventListener("click", () => {
+      if (!sourceImage) {
+        return;
+      }
+
+      cropSelection = {
+        x: 0,
+        y: 0,
+        width: cropCanvas.width,
+        height: cropCanvas.height
+      };
+      drawCrop();
+      clearUploadedImageUrl();
+      showStatus("Using the full image.");
+    });
+
+    function canvasToBlob(canvas, quality) {
+      return new Promise((resolve, reject) => {
+        canvas.toBlob(
+          blob => blob ? resolve(blob) : reject(new Error("Could not encode the cropped image.")),
+          "image/jpeg",
+          quality);
+      });
+    }
+
+    async function createCroppedImage() {
+      if (!sourceImage || !cropSelection) {
+        throw new Error("Choose an image and crop it before registering.");
+      }
+
+      const sourceScaleX = sourceImage.width / cropCanvas.width;
+      const sourceScaleY = sourceImage.height / cropCanvas.height;
+      const sourceX = Math.floor(cropSelection.x * sourceScaleX);
+      const sourceY = Math.floor(cropSelection.y * sourceScaleY);
+      const sourceWidth = Math.max(1, Math.min(
+        sourceImage.width - sourceX,
+        Math.round(cropSelection.width * sourceScaleX)));
+      const sourceHeight = Math.max(1, Math.min(
+        sourceImage.height - sourceY,
+        Math.round(cropSelection.height * sourceScaleY)));
+      const longestSide = Math.max(sourceWidth, sourceHeight);
+      const outputCanvas = document.createElement("canvas");
+      const outputContext = outputCanvas.getContext("2d");
+      let outputLongestSide = Math.min(maxImageDimension, longestSide);
+
+      while (outputLongestSide >= 1) {
+        const scale = outputLongestSide / longestSide;
+        outputCanvas.width = Math.max(1, Math.round(sourceWidth * scale));
+        outputCanvas.height = Math.max(1, Math.round(sourceHeight * scale));
+        outputContext.fillStyle = "#fff";
+        outputContext.fillRect(0, 0, outputCanvas.width, outputCanvas.height);
+        outputContext.drawImage(
+          sourceImage,
+          sourceX,
+          sourceY,
+          sourceWidth,
+          sourceHeight,
+          0,
+          0,
+          outputCanvas.width,
+          outputCanvas.height);
+
+        for (const quality of [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3]) {
+          const blob = await canvasToBlob(outputCanvas, quality);
+          if (blob.size < maxImageBytes) {
+            return blob;
+          }
+        }
+
+        if (outputLongestSide === 1) {
+          break;
+        }
+        outputLongestSide = Math.max(1, Math.floor(outputLongestSide * 0.85));
+      }
+
+      throw new Error("Could not compress the cropped image below 150 KB.");
+    }
+
+    async function uploadImage(blob) {
+      if (blob.size >= maxImageBytes) {
+        throw new Error("The cropped image must be smaller than 150 KB.");
       }
 
       const response = await fetch("/api/employee-images", {
         method: "POST",
-        headers: { "Content-Type": file.type },
-        body: file
+        headers: { "Content-Type": "image/jpeg" },
+        body: blob
       });
       const result = await readResponse(response);
       uploadedImageUrl = result.url;
@@ -276,8 +487,13 @@
           throw new Error("Choose an employee photo.");
         }
 
-        showStatus("Uploading photo...");
-        const employeePhoto = uploadedImageUrl || await uploadImage(file);
+        let employeePhoto = uploadedImageUrl;
+        if (!employeePhoto) {
+          showStatus("Cropping and compressing photo...");
+          const croppedImage = await createCroppedImage();
+          showStatus("Uploading photo...");
+          employeePhoto = await uploadImage(croppedImage);
+        }
 
         showStatus("Registering employee...");
         const response = await fetch(
@@ -302,13 +518,14 @@
 
         form.reset();
         uploadedImageUrl = "";
-        preview.hidden = true;
+        sourceImage?.close();
+        sourceImage = null;
+        cropSelection = null;
+        photoEditor.hidden = true;
+        cropCanvas.width = 0;
+        cropCanvas.height = 0;
         imageUrlLink.removeAttribute("href");
         imageUrlLink.textContent = "";
-        if (previewUrl) {
-          URL.revokeObjectURL(previewUrl);
-          previewUrl = "";
-        }
         showStatus(`Registration accepted. Command ID: ${result.logId}`, "success");
       } catch (error) {
         showStatus(error.message, "error");

@@ -36,7 +36,7 @@ public static class EmployeeImageEndpoints
                     {
                         return TypedResults.Problem(
                             title: "Image is too large",
-                            detail: "The maximum image size is 5 MB.",
+                            detail: "The image must be smaller than 150 KB.",
                             statusCode: StatusCodes.Status413PayloadTooLarge);
                     }
                     catch (InvalidDataException)
