@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Register employee</title>
+  <title>Attendance device gateway</title>
   <style>
     :root {
       color-scheme: light;
@@ -50,6 +50,7 @@
 
     input,
     select,
+    textarea,
     button {
       box-sizing: border-box;
       width: 100%;
@@ -64,10 +65,74 @@
       padding: 0.45rem;
     }
 
+    input[type="checkbox"] {
+      width: auto;
+      min-height: auto;
+    }
+
+    textarea {
+      min-height: 4rem;
+      resize: vertical;
+    }
+
     .pass-settings {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 1rem;
+    }
+
+    fieldset {
+      display: grid;
+      gap: 0.75rem;
+      min-width: 0;
+      padding: 1rem;
+      border: 1px solid #b9c4d4;
+      border-radius: 0.5rem;
+    }
+
+    legend {
+      padding: 0 0.35rem;
+      font-weight: 600;
+    }
+
+    .custom-field-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto;
+      gap: 0.5rem;
+    }
+
+    .command-section {
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid #dce3ed;
+    }
+
+    .command-section h2 {
+      margin-top: 0;
+      font-size: 1.35rem;
+    }
+
+    .command-update-item,
+    .delete-employee-row {
+      display: grid;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+
+    .command-update-item {
+      padding: 0.75rem;
+      border: 1px solid #dce3ed;
+      border-radius: 0.5rem;
+    }
+
+    .delete-employee-row {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    }
+
+    .delete-all-label {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
     }
 
     #cropCanvas {
@@ -82,10 +147,13 @@
     }
 
     .secondary-button {
-      margin-top: 0.5rem;
       border: 1px solid #b9c4d4;
       background: #fff;
       color: #172033;
+    }
+
+    .remove-field-button {
+      width: auto;
     }
 
     #imageUrl {
@@ -106,16 +174,19 @@
       opacity: 0.65;
     }
 
-    #status {
+    #status,
+    #commandStatus {
       min-height: 1.5rem;
       margin-bottom: 0;
     }
 
-    #status[data-kind="error"] {
+    #status[data-kind="error"],
+    #commandStatus[data-kind="error"] {
       color: #b42318;
     }
 
-    #status[data-kind="success"] {
+    #status[data-kind="success"],
+    #commandStatus[data-kind="success"] {
       color: #067647;
     }
 
@@ -127,12 +198,22 @@
       .pass-settings {
         grid-template-columns: 1fr;
       }
+
+      .custom-field-row {
+        grid-template-columns: 1fr;
+      }
+
+      .command-update-item,
+      .delete-employee-row {
+        grid-template-columns: 1fr;
+      }
     }
   </style>
 </head>
 <body>
   <main>
-    <h1>Register an employee</h1>
+    <h1>Attendance device gateway</h1>
+    <h2>Register an employee</h2>
     <p>Enter the required employee details and choose a JPEG or PNG photo. Drag on the image to crop it. The uploaded photo is removed after registration succeeds.</p>
 
     <form id="employeeForm">
@@ -158,6 +239,16 @@
         <input name="employeeName" required autocomplete="name">
       </label>
 
+      <label>
+        Employee type
+        <input name="employeeType" type="number" step="1" value="0" required>
+      </label>
+
+      <label>
+        Employee phone
+        <input name="employeePhone" value="124124124" autocomplete="tel">
+      </label>
+
       <div class="pass-settings">
         <label>
           Device pass number
@@ -169,6 +260,15 @@
           <input name="devicePassTimeOver" type="number" step="1" value="0" required>
         </label>
       </div>
+
+      <fieldset>
+        <legend>Additional employee fields</legend>
+        <p>Add optional fields to the employee data. Enter each value as JSON.</p>
+        <div id="customFields"></div>
+        <button id="addCustomFieldButton" class="secondary-button" type="button">
+          Add field
+        </button>
+      </fieldset>
 
       <label>
         Employee photo
@@ -191,16 +291,100 @@
     </form>
 
     <p id="status" role="status" aria-live="polite"></p>
+
+    <section class="command-section" aria-labelledby="commandHeading">
+      <h2 id="commandHeading">Send another device command</h2>
+      <p>Select a supported message type. Fields start with the values from the Python sender and can be reviewed or edited before sending.</p>
+
+      <form id="commandForm">
+        <label>
+          Device
+          <select id="commandDeviceId" required>
+            <option value="">Loading devices...</option>
+          </select>
+        </label>
+
+        <label>
+          Message type
+          <select id="commandType" required>
+            <option value="employee_update">employee_update</option>
+            <option value="specificDataUpdate">specificDataUpdate</option>
+            <option value="setAccessSettings">setAccessSettings</option>
+            <option value="employee_delete">employee_delete</option>
+            <option value="empty">empty</option>
+            <option value="reboot">reboot</option>
+            <option value="synchronousOne">synchronousOne</option>
+            <option value="employee_get_one">employee_get_one</option>
+            <option value="synchronous">synchronous</option>
+            <option value="employee_get">employee_get</option>
+          </select>
+        </label>
+
+        <p id="commandHelp"></p>
+
+        <fieldset id="commandObjectEditor">
+          <legend>Command data fields</legend>
+          <p>Review or edit the prefilled values; add optional fields if needed.</p>
+          <div id="commandDataFields"></div>
+          <button id="addCommandFieldButton" class="secondary-button" type="button">
+            Add data field
+          </button>
+        </fieldset>
+
+        <fieldset id="commandUpdateEditor" hidden>
+          <legend>Employees to update</legend>
+          <p>Review the prefilled employee fields or add more employees.</p>
+          <div id="commandUpdateItems"></div>
+          <button id="addUpdateItemButton" class="secondary-button" type="button">
+            Add employee
+          </button>
+        </fieldset>
+
+        <fieldset id="commandDeleteEditor" hidden>
+          <legend>Employees to delete</legend>
+          <label class="delete-all-label">
+            <input id="deleteAllEmployees" type="checkbox">
+            Delete all employees
+          </label>
+          <div id="selectedDeleteFields">
+            <div id="deleteEmployeeRows"></div>
+            <button id="addDeleteEmployeeButton" class="secondary-button" type="button">
+              Add employee
+            </button>
+          </div>
+        </fieldset>
+
+        <button id="commandSubmitButton" type="submit">Send command</button>
+      </form>
+      <p id="commandStatus" role="status" aria-live="polite"></p>
+    </section>
+
   </main>
 
   <script>
     const form = document.querySelector("#employeeForm");
     const deviceSelect = document.querySelector("#deviceId");
+    const commandForm = document.querySelector("#commandForm");
+    const commandDeviceSelect = document.querySelector("#commandDeviceId");
+    const commandTypeSelect = document.querySelector("#commandType");
+    const commandObjectEditor = document.querySelector("#commandObjectEditor");
+    const commandDataFields = document.querySelector("#commandDataFields");
+    const commandUpdateEditor = document.querySelector("#commandUpdateEditor");
+    const commandUpdateItems = document.querySelector("#commandUpdateItems");
+    const commandDeleteEditor = document.querySelector("#commandDeleteEditor");
+    const deleteAllEmployees = document.querySelector("#deleteAllEmployees");
+    const selectedDeleteFields = document.querySelector("#selectedDeleteFields");
+    const deleteEmployeeRows = document.querySelector("#deleteEmployeeRows");
+    const commandHelp = document.querySelector("#commandHelp");
+    const commandSubmitButton = document.querySelector("#commandSubmitButton");
+    const commandStatus = document.querySelector("#commandStatus");
     const fileInput = document.querySelector("#employeePhotoFile");
     const photoEditor = document.querySelector("#photoEditor");
     const cropCanvas = document.querySelector("#cropCanvas");
     const cropContext = cropCanvas.getContext("2d");
     const resetCropButton = document.querySelector("#resetCropButton");
+    const customFieldsContainer = document.querySelector("#customFields");
+    const addCustomFieldButton = document.querySelector("#addCustomFieldButton");
     const imageUrlLink = document.querySelector("#imageUrl");
     const submitButton = document.querySelector("#submitButton");
     const status = document.querySelector("#status");
@@ -210,11 +394,175 @@
     let sourceImage = null;
     let cropSelection = null;
     let dragStart = null;
+    const commandDataTemplates = {
+      employee_update: [
+        {
+          employeeId: "15e456e2c99b1ff3",
+          employeeNumberId: "66",
+          employeeName: "Liu Sheng",
+          employeeType: 1,
+          employeeIc: "12345689",
+          employeePassword: "3123",
+          employeeGroupId: "123",
+          employeeGroupName: "Test",
+          employeePhone: "124124124",
+          employeeShold: 0.0,
+          employeeIdentity: "358695824",
+          employeeAddress: "123 Main St",
+          devicePassBean: {
+            devicePassStart: "2026-03-10 08:00:00",
+            devicePassEnd: "2046-03-28 08:00:00",
+            devicePassTimeOver: 1,
+            devicePassNumber: 22
+          },
+          employeePeriod: 1,
+          employeeShift: 1
+        }
+      ],
+      specificDataUpdate: {
+        employeeNumberId: "6666",
+        person: 1,
+        accessRules: 1,
+        face: 0,
+        fingerprint: 0,
+        palmVein: 0,
+        employeeName: "Liu Sheng",
+        employeeIc: "12345689",
+        employeePassword: "3123",
+        employeeType: 1,
+        employeeGroupId: "123",
+        employeeGroupName: "Test",
+        employeePhone: "124124124",
+        employeeShold: 0.0,
+        employeeIdentity: "358695824",
+        employeeAddress: "123 Main St",
+        devicePassBean: {
+          devicePassStart: "2026-03-10 08:00:00",
+          devicePassEnd: "2046-03-28 08:00:00",
+          devicePassNumber: 22,
+          devicePassTimeOver: 1
+        },
+        employeePeriod: 6,
+        employeeShift: 1
+      },
+      setAccessSettings: {
+        parameterAuthOpenDoor: 1,
+        parameterStrangerOpenDoor: 0,
+        parameterAccessType: 0,
+        parameterOpenDelay: 5,
+        parameterDoorAlarm: 0,
+        parameterAlarmDelay: 1,
+        parameterKeyOpenDoor: 1,
+        parameterOfflineQr: 1,
+        parameterPersonalPassword: 1,
+        parameterTempPassword: 1,
+        parameterDevicePassword: 0,
+        dayPeriodId1: {
+          startTime1: "08:00",
+          endTime1: "12:00",
+          startTime2: "13:00",
+          endTime2: "18:00",
+          startTime3: "00:00",
+          endTime3: "00:00",
+          startTime4: "00:00",
+          endTime4: "00:00",
+          startTime5: "00:00",
+          endTime5: "00:00"
+        },
+        weeklyPeriodId1: {
+          weeklyMon: 1,
+          weeklyTue: 1,
+          weeklyWed: 1,
+          weeklyThur: 1,
+          weeklyFri: 1,
+          weeklySat: 0,
+          weeklySun: 0
+        },
+        opendoor: {
+          opendoorMon: 0,
+          opendoorTue: 0,
+          opendoorWed: 0,
+          opendoorThur: 0,
+          opendoorFri: 0,
+          opendoorSat: 0,
+          opendoorSun: 0
+        },
+        visitorPeriod: {
+          visitorMon: 1,
+          visitorTue: 1,
+          visitorWed: 1,
+          visitorThur: 1,
+          visitorFri: 1,
+          visitorSat: 0,
+          visitorSun: 0
+        }
+      },
+      synchronousOne: {
+        employeeNumberId: "66",
+        person: 1,
+        accessRules: 1,
+        face: 1,
+        fingerprint: 1,
+        palmVein: 1
+      },
+      employee_get_one: {
+        employeeNumberId: "66",
+        person: 1,
+        accessRules: 1,
+        face: 1,
+        fingerprint: 1,
+        palmVein: 1
+      },
+      synchronous: {
+        person: 1,
+        accessRules: 1,
+        face: 1
+      },
+      employee_get: {
+        person: 1,
+        accessRules: 1,
+        face: 1
+      }
+    };
 
     function showStatus(message, kind = "") {
       status.textContent = message;
       status.dataset.kind = kind;
     }
+
+    function showCommandStatus(message, kind = "") {
+      commandStatus.textContent = message;
+      commandStatus.dataset.kind = kind;
+    }
+
+    function addCustomField() {
+      const row = document.createElement("div");
+      row.className = "custom-field-row";
+
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.placeholder = "Field name";
+      nameInput.setAttribute("aria-label", "Custom field name");
+      nameInput.required = true;
+
+      const valueInput = document.createElement("input");
+      valueInput.type = "text";
+      valueInput.placeholder = "JSON value";
+      valueInput.setAttribute("aria-label", "Custom field JSON value");
+      valueInput.required = true;
+
+      const removeButton = document.createElement("button");
+      removeButton.type = "button";
+      removeButton.className = "secondary-button remove-field-button";
+      removeButton.textContent = "Remove";
+      removeButton.setAttribute("aria-label", "Remove custom field");
+      removeButton.addEventListener("click", () => row.remove());
+
+      row.append(nameInput, valueInput, removeButton);
+      customFieldsContainer.append(row);
+    }
+
+    addCustomFieldButton.addEventListener("click", addCustomField);
 
     async function readResponse(response) {
       const body = await response.json().catch(() => ({}));
@@ -230,9 +578,11 @@
         const deviceIds = (await readResponse(response))
           .filter(deviceId => typeof deviceId === "string" && deviceId.trim());
         deviceSelect.replaceChildren(new Option("Select a device", ""));
+        commandDeviceSelect.replaceChildren(new Option("Select a device", ""));
 
         for (const deviceId of deviceIds) {
           deviceSelect.add(new Option(deviceId, deviceId));
+          commandDeviceSelect.add(new Option(deviceId, deviceId));
         }
 
         if (deviceIds.length === 0) {
@@ -240,9 +590,293 @@
         }
       } catch (error) {
         deviceSelect.replaceChildren(new Option("Unable to load devices", ""));
+        commandDeviceSelect.replaceChildren(new Option("Unable to load devices", ""));
         showStatus(error.message, "error");
+        showCommandStatus(error.message, "error");
       }
     }
+
+    function addCommandDataField() {
+      addCommandFieldRow(commandDataFields, "Command data");
+    }
+
+    function addCommandFieldRow(
+      container,
+      fieldLabel,
+      fieldName = "",
+      fieldValue) {
+      const row = document.createElement("div");
+      row.className = "custom-field-row";
+
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.placeholder = "Field name";
+      nameInput.setAttribute("aria-label", `${fieldLabel} field name`);
+      nameInput.value = fieldName;
+
+      const valueInput = fieldValue !== null &&
+        typeof fieldValue === "object"
+        ? document.createElement("textarea")
+        : document.createElement("input");
+      if (valueInput instanceof HTMLInputElement) {
+        valueInput.type = "text";
+      }
+      valueInput.placeholder = "JSON value";
+      valueInput.setAttribute("aria-label", `${fieldLabel} field JSON value`);
+      valueInput.value = fieldValue === undefined
+        ? ""
+        : JSON.stringify(fieldValue, null, typeof fieldValue === "object" ? 2 : 0);
+
+      const removeButton = document.createElement("button");
+      removeButton.type = "button";
+      removeButton.className = "secondary-button remove-field-button";
+      removeButton.textContent = "Remove";
+      removeButton.setAttribute("aria-label", `Remove ${fieldLabel} field`);
+      removeButton.addEventListener("click", () => row.remove());
+
+      row.append(nameInput, valueInput, removeButton);
+      container.append(row);
+    }
+
+    function addUpdateItem(employee = {}) {
+      const row = document.createElement("div");
+      row.className = "command-update-item";
+
+      const employeeFields = document.createElement("div");
+      employeeFields.className = "command-update-fields";
+      for (const [fieldName, fieldValue] of Object.entries(employee)) {
+        addCommandFieldRow(
+          employeeFields,
+          "Employee update",
+          fieldName,
+          fieldValue);
+      }
+
+      const addFieldButton = document.createElement("button");
+      addFieldButton.type = "button";
+      addFieldButton.className = "secondary-button";
+      addFieldButton.textContent = "Add employee field";
+      addFieldButton.addEventListener(
+        "click",
+        () => addCommandFieldRow(employeeFields, "Employee update"));
+
+      const removeButton = document.createElement("button");
+      removeButton.type = "button";
+      removeButton.className = "secondary-button remove-field-button";
+      removeButton.textContent = "Remove employee";
+      removeButton.setAttribute("aria-label", "Remove employee update");
+      removeButton.addEventListener("click", () => row.remove());
+
+      row.append(employeeFields, addFieldButton, removeButton);
+      commandUpdateItems.append(row);
+    }
+
+    function addDeleteEmployee(employeeId = "", employeeNumberId = "") {
+      const row = document.createElement("div");
+      row.className = "delete-employee-row";
+
+      const employeeIdInput = document.createElement("input");
+      employeeIdInput.type = "text";
+      employeeIdInput.placeholder = "Employee ID";
+      employeeIdInput.setAttribute("aria-label", "Employee ID to delete");
+      employeeIdInput.value = employeeId;
+
+      const employeeNumberIdInput = document.createElement("input");
+      employeeNumberIdInput.type = "text";
+      employeeNumberIdInput.placeholder = "Employee number ID (optional)";
+      employeeNumberIdInput.setAttribute(
+        "aria-label",
+        "Employee number ID to delete");
+      employeeNumberIdInput.value = employeeNumberId;
+
+      const removeButton = document.createElement("button");
+      removeButton.type = "button";
+      removeButton.className = "secondary-button remove-field-button";
+      removeButton.textContent = "Remove";
+      removeButton.setAttribute("aria-label", "Remove employee to delete");
+      removeButton.addEventListener("click", () => row.remove());
+
+      row.append(employeeIdInput, employeeNumberIdInput, removeButton);
+      deleteEmployeeRows.append(row);
+    }
+
+    function updateCommandEditor() {
+      const type = commandTypeSelect.value;
+      const objectTypes = new Set([
+        "specificDataUpdate",
+        "setAccessSettings",
+        "synchronousOne",
+        "employee_get_one",
+        "synchronous",
+        "employee_get"
+      ]);
+
+      commandObjectEditor.hidden = !objectTypes.has(type);
+      commandUpdateEditor.hidden = type !== "employee_update";
+      commandDeleteEditor.hidden = type !== "employee_delete";
+      selectedDeleteFields.hidden = deleteAllEmployees.checked;
+
+      if (type === "employee_update") {
+        commandHelp.textContent =
+          "employee_update data must be an array of employee objects.";
+      } else if (type === "employee_delete") {
+        commandHelp.textContent =
+          "Choose to delete all employees or select employees by ID.";
+      } else if (type === "empty" || type === "reboot") {
+        commandHelp.textContent =
+          "This command sends an empty data object.";
+      } else {
+        commandHelp.textContent =
+          "Review or edit the sender's prefilled fields before sending.";
+      }
+    }
+
+    function loadCommandTemplate(type) {
+      commandDataFields.replaceChildren();
+      commandUpdateItems.replaceChildren();
+      deleteEmployeeRows.replaceChildren();
+      deleteAllEmployees.checked = false;
+
+      if (type === "employee_update") {
+        for (const employee of commandDataTemplates.employee_update) {
+          addUpdateItem(employee);
+        }
+      } else if (type === "employee_delete") {
+        addDeleteEmployee();
+      } else if (Object.hasOwn(commandDataTemplates, type)) {
+        for (const [fieldName, fieldValue] of Object.entries(
+          commandDataTemplates[type])) {
+          addCommandFieldRow(
+            commandDataFields,
+            "Command data",
+            fieldName,
+            fieldValue);
+        }
+      }
+
+      updateCommandEditor();
+    }
+
+    document
+      .querySelector("#addCommandFieldButton")
+      .addEventListener("click", addCommandDataField);
+    document
+      .querySelector("#addUpdateItemButton")
+      .addEventListener("click", addUpdateItem);
+    document
+      .querySelector("#addDeleteEmployeeButton")
+      .addEventListener("click", addDeleteEmployee);
+    commandTypeSelect.addEventListener(
+      "change",
+      () => loadCommandTemplate(commandTypeSelect.value));
+    deleteAllEmployees.addEventListener("change", updateCommandEditor);
+
+    function readJsonFieldRows(container, label) {
+      const data = Object.create(null);
+      const fieldNames = new Set();
+
+      for (const row of container.children) {
+        const [nameInput, valueInput] =
+          row.querySelectorAll("input, textarea");
+        const fieldName = nameInput.value.trim();
+
+        if (!fieldName) {
+          throw new Error(`${label} field names must not be empty.`);
+        }
+        if (fieldNames.has(fieldName)) {
+          throw new Error(`${label} field "${fieldName}" is duplicated.`);
+        }
+
+        try {
+          data[fieldName] = JSON.parse(valueInput.value);
+        } catch {
+          throw new Error(`Enter a valid JSON value for "${fieldName}".`);
+        }
+        fieldNames.add(fieldName);
+      }
+
+      return data;
+    }
+
+    function readCommandDataFields() {
+      return readJsonFieldRows(commandDataFields, "Command data");
+    }
+
+    commandForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      commandSubmitButton.disabled = true;
+
+      try {
+        const type = commandTypeSelect.value;
+        const command = { type };
+
+        if (type === "employee_update") {
+          const employees = Array.from(
+            commandUpdateItems.children,
+            row => readJsonFieldRows(
+              row.querySelector(".command-update-fields"),
+              "Employee update"));
+          if (employees.length === 0) {
+            throw new Error("Add at least one employee to update.");
+          }
+          command.data = employees;
+        } else if (type === "employee_delete") {
+          if (deleteAllEmployees.checked) {
+            command.empty = 1;
+          } else {
+            const employees = [];
+            for (const row of deleteEmployeeRows.children) {
+              const inputs = row.querySelectorAll("input");
+              const employeeId = inputs[0].value.trim();
+              if (!employeeId) {
+                throw new Error("Each selected employee needs an employee ID.");
+              }
+              const employee = { employeeId };
+              if (inputs[1].value.trim()) {
+                employee.employeeNumberId = inputs[1].value.trim();
+              }
+              employees.push(employee);
+            }
+            if (employees.length === 0) {
+              throw new Error("Add at least one employee to delete.");
+            }
+            command.empty = 0;
+            command.data2 = employees;
+          }
+        } else if (type !== "empty" && type !== "reboot") {
+          command.data = readCommandDataFields();
+        }
+
+        if (type === "employee_delete" &&
+            !window.confirm("Confirm deleting the selected employee records?")) {
+          showCommandStatus("Deletion cancelled.");
+          return;
+        }
+        if (type === "reboot" &&
+            !window.confirm("Confirm rebooting the selected device?")) {
+          showCommandStatus("Reboot cancelled.");
+          return;
+        }
+
+        const response = await fetch(
+          `/api/devices/${encodeURIComponent(commandDeviceSelect.value)}/commands`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(command)
+          });
+        const result = await readResponse(response);
+
+        loadCommandTemplate(type);
+        showCommandStatus(
+          `Command ${result.type} sent. Command ID: ${result.logId}`,
+          "success");
+      } catch (error) {
+        showCommandStatus(error.message, "error");
+      } finally {
+        commandSubmitButton.disabled = false;
+      }
+    });
 
     function clearUploadedImageUrl() {
       uploadedImageUrl = "";
@@ -487,6 +1121,53 @@
           throw new Error("Choose an employee photo.");
         }
 
+        const additionalFields = Object.create(null);
+        const customFieldNames = new Set();
+        const reservedFields = new Set([
+          "employeeid",
+          "employeenumberid",
+          "employeename",
+          "employeeic",
+          "employeepassword",
+          "employeetype",
+          "employeegroupid",
+          "employeegroupname",
+          "employeephone",
+          "employeeshold",
+          "employeeidentity",
+          "employeeaddress",
+          "devicepassbean",
+          "employeeperiod",
+          "employeeshift",
+          "facetype",
+          "employeephotoway",
+          "employeephoto",
+          "additionalfields"
+        ]);
+
+        for (const row of customFieldsContainer.children) {
+          const [nameInput, valueInput] = row.querySelectorAll("input");
+          const fieldName = nameInput.value.trim();
+          const normalizedName = fieldName.toLowerCase();
+
+          if (!fieldName) {
+            throw new Error("Custom field names must not be empty.");
+          }
+          if (reservedFields.has(normalizedName)) {
+            throw new Error(`"${fieldName}" is already a supported employee field.`);
+          }
+          if (customFieldNames.has(normalizedName)) {
+            throw new Error(`"${fieldName}" was added more than once.`);
+          }
+
+          try {
+            additionalFields[fieldName] = JSON.parse(valueInput.value);
+          } catch {
+            throw new Error(`Enter a valid JSON value for "${fieldName}".`);
+          }
+          customFieldNames.add(normalizedName);
+        }
+
         let employeePhoto = uploadedImageUrl;
         if (!employeePhoto) {
           showStatus("Cropping and compressing photo...");
@@ -505,18 +1186,22 @@
               employeeId: values.get("employeeId"),
               employeeNumberId: values.get("employeeNumberId"),
               employeeName: values.get("employeeName"),
+              employeeType: Number(values.get("employeeType")),
+              employeePhone: values.get("employeePhone"),
               devicePassBean: {
                 devicePassNumber: Number(values.get("devicePassNumber")),
                 devicePassTimeOver: Number(values.get("devicePassTimeOver"))
               },
               faceType: "photo",
               employeePhotoWay: "path",
-              employeePhoto
+              employeePhoto,
+              additionalFields
             })
           });
         const result = await readResponse(response);
 
         form.reset();
+        customFieldsContainer.replaceChildren();
         uploadedImageUrl = "";
         sourceImage?.close();
         sourceImage = null;
@@ -534,6 +1219,7 @@
       }
     });
 
+    loadCommandTemplate(commandTypeSelect.value);
     loadDevices();
   </script>
 </body>

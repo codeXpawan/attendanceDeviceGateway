@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -50,13 +52,23 @@ public static class EmployeeEndpoints
                             statusCode: StatusCodes.Status404NotFound);
                     }
 
+                    string? additionalFieldsError =
+                        employee.GetAdditionalFieldsError();
+                    if (additionalFieldsError is not null)
+                    {
+                        return TypedResults.Problem(
+                            title: "Invalid custom field",
+                            detail: additionalFieldsError,
+                            statusCode: StatusCodes.Status400BadRequest);
+                    }
+
                     string logId;
                     try
                     {
                         logId = await mqttWorker.PublishCommandAsync(
                             deviceId,
                             "employee_add",
-                            new[] { employee },
+                            new[] { employee.ToMqttPayload() },
                             cancellationToken);
                     }
                     catch (InvalidOperationException)
@@ -257,6 +269,51 @@ public sealed record AddEmployeeRequest
 
     [Required]
     public required string EmployeePhoto { get; init; }
+
+    public Dictionary<string, JsonElement>? AdditionalFields { get; init; }
+
+    public string? GetAdditionalFieldsError()
+    {
+        if (AdditionalFields is null)
+            return null;
+
+        var reservedFields = typeof(AddEmployeeRequest)
+            .GetProperties()
+            .Select(property => property.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var customFieldNames = new HashSet<string>(
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (string fieldName in AdditionalFields.Keys)
+        {
+            if (string.IsNullOrWhiteSpace(fieldName))
+                return "Custom field names must not be empty.";
+
+            if (reservedFields.Contains(fieldName))
+                return $"'{fieldName}' is already a supported employee field.";
+
+            if (!customFieldNames.Add(fieldName))
+                return $"Custom field '{fieldName}' was added more than once.";
+        }
+
+        return null;
+    }
+
+    public JsonObject ToMqttPayload()
+    {
+        var payload = JsonSerializer.SerializeToNode(this)!.AsObject();
+        payload.Remove(nameof(AdditionalFields));
+
+        if (AdditionalFields is not null)
+        {
+            foreach ((string fieldName, JsonElement value) in AdditionalFields)
+            {
+                payload.Add(fieldName, JsonNode.Parse(value.GetRawText()));
+            }
+        }
+
+        return payload;
+    }
 }
 
 /// <summary>Device access-pass settings included with an employee command.</summary>

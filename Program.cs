@@ -45,6 +45,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapEmployeeEndpoints();
+app.MapDeviceCommandEndpoints();
 app.MapEmployeeImageEndpoints();
 
 app.Run();

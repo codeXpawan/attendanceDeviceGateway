@@ -29,3 +29,11 @@ Content-Type: application/json
   "employeePhotoWay": "path",
   "employeePhoto": "http://192.168.137.240:8000/image.jpeg"
 }
+
+### Send a device command
+POST {{baseUrl}}/api/devices/KT20251017002/commands
+Content-Type: application/json
+
+{
+  "type": "empty"
+}

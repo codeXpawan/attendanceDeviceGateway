@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using AttendanceDeviceGateway.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -437,6 +438,63 @@ public class MqttWorker : BackgroundService
 
             throw;
         }
+    }
+
+    public async Task<string> PublishDeviceCommandAsync(
+        string deviceId,
+        string type,
+        JsonObject commandFields,
+        CancellationToken cancellationToken = default)
+    {
+        var device = _settings.Devices.FirstOrDefault(
+            d => d.DeviceId == deviceId);
+
+        if (device == null)
+            throw new InvalidOperationException(
+                $"Device {deviceId} not configured.");
+
+        if (_client == null || !_client.IsConnected)
+            throw new InvalidOperationException(
+                "MQTT client is not connected.");
+
+        string topic =
+            $"{device.OrderTopic}{device.Token}/{device.DeviceId}";
+
+        string logId = Guid.NewGuid().ToString("N")[..16];
+        var command = new JsonObject
+        {
+            ["type"] = type,
+            ["log_id"] = logId
+        };
+
+        foreach ((string name, JsonNode? value) in commandFields)
+        {
+            if (name is "type" or "log_id")
+            {
+                throw new ArgumentException(
+                    $"'{name}' is reserved for the MQTT command envelope.",
+                    nameof(commandFields));
+            }
+
+            command.Add(name, value?.DeepClone());
+        }
+
+        string payload = command.ToJsonString();
+        var message = new MqttApplicationMessageBuilder()
+            .WithTopic(topic)
+            .WithPayload(payload)
+            .WithQualityOfServiceLevel(
+                MqttQualityOfServiceLevel.AtLeastOnce)
+            .Build();
+
+        await _client.PublishAsync(message, cancellationToken);
+
+        _logger.LogInformation(
+            "Command {CommandType} published to {Topic}",
+            type,
+            topic);
+
+        return logId;
     }
 
     public async Task<EmployeeAddAcknowledgement>
